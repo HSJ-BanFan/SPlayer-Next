@@ -30,6 +30,8 @@ export const useStatusStore = defineStore(
     const trackLoading = ref(false);
     /** 原生输出回调正在混合相邻两曲 */
     const transitioning = ref(false);
+    /** 正在进行的过渡类型 */
+    const transitionMode = ref<"crossfade" | "automix" | "gapless">("crossfade");
     /** 全屏播放器展开状态 */
     const isPlayerExpanded = ref(false);
     /** 外层播放队列 */
@@ -54,6 +56,10 @@ export const useStatusStore = defineStore(
     const shuffleMode = ref<ShuffleMode>("off");
     /** 心动模式 */
     const heartMode = ref(false);
+    /** 本轮心动模式种子，换种子时保留进入前的普通队列快照 */
+    const heartModeSeedId = ref<string | null>(null);
+    /** 心动模式：整轮听完后是否自动追加「更多推荐」 */
+    const heartModeWantMore = ref(true);
     /** 私人 FM 模式 */
     const fmMode = ref(false);
     /** 私人 FM 选项偏好 */
@@ -88,6 +94,8 @@ export const useStatusStore = defineStore(
     const likedPageTab = ref<ContentScope>("local");
     /** 设置弹窗上次手动选择的大分类 */
     const settingsCategory = ref("");
+    /** 文件树宽度（px） */
+    const folderTreeWidth = ref<number | null>(256);
     /** 各列表作用域的排序偏好，仅保存非默认项 */
     const sortPreferences = ref<Partial<Record<SongListSortKey, SongListSortPreference>>>({});
 
@@ -129,8 +137,13 @@ export const useStatusStore = defineStore(
     const currentTrack = computed(() => queue.getTrack(playIndex.value));
     /** 对外查询使用的有效队列索引，无当前队列项时为 -1 */
     const currentIndex = computed(() => (currentTrack.value ? playIndex.value : -1));
-    /** 当前队列项对应的播放来源上下文 */
-    const currentPlaybackContext = computed(() => queue.getQueueItem(playIndex.value)?.context);
+    /** 当前播放来源同步心动状态，兼容旧队列缺少会话标记的恢复路径 */
+    const currentPlaybackContext = computed(() => {
+      const context = queue.getQueueItem(playIndex.value)?.context;
+      return context?.provider === "netease" && (heartMode.value || context.heartMode)
+        ? { ...context, heartMode: heartMode.value }
+        : context;
+    });
 
     /** 打开指定歌曲评论 */
     const showComments = (track: Track): void => {
@@ -150,6 +163,7 @@ export const useStatusStore = defineStore(
       progress,
       trackLoading,
       transitioning,
+      transitionMode,
       isPlayerExpanded,
       outerQueueOpen,
       fullQueueOpen,
@@ -163,6 +177,8 @@ export const useStatusStore = defineStore(
       repeatMode,
       shuffleMode,
       heartMode,
+      heartModeWantMore,
+      heartModeSeedId,
       fmMode,
       fmOptions,
       speed,
@@ -175,6 +191,7 @@ export const useStatusStore = defineStore(
       myPlaylistSource,
       likedPageTab,
       settingsCategory,
+      folderTreeWidth,
       sortPreferences,
       getSortPreference,
       setSortPreference,
@@ -192,6 +209,8 @@ export const useStatusStore = defineStore(
         "repeatMode",
         "shuffleMode",
         "heartMode",
+        "heartModeWantMore",
+        "heartModeSeedId",
         "fmOptions",
         "volume",
         "position",
@@ -199,6 +218,7 @@ export const useStatusStore = defineStore(
         "myPlaylistSource",
         "likedPageTab",
         "settingsCategory",
+        "folderTreeWidth",
         "sortPreferences",
       ],
     },

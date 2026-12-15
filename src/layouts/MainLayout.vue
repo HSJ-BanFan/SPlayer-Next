@@ -4,6 +4,8 @@ import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
 import { useOrpheusProtocol } from "@/composables/useOrpheusProtocol";
 import { useExternalFileHandler } from "@/composables/useExternalFileHandler";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { useRouteScrollMemory } from "@/composables/useRouteScrollMemory";
 import { coverTransitionActive, installCoverTransitions } from "@/services/coverTransition";
 import {
   fullPlayerReady,
@@ -15,6 +17,7 @@ const route = useRoute();
 const router = useRouter();
 const status = useStatusStore();
 const settings = useSettingsStore();
+const { sidebarCollapsed } = useResponsiveLayout();
 
 // 接入 orpheus 协议唤起与外部音频文件播放
 useOrpheusProtocol();
@@ -35,6 +38,7 @@ watch(
   },
   { immediate: true },
 );
+
 const { appearance } = settings;
 
 /** 路由切换动效 */
@@ -64,31 +68,28 @@ const cachedViews = [
   "LocalList",
   "Folders",
   "SearchPage",
+  "Artist",
   "Stats",
   "StreamingIndex",
 ];
 
 const mainContainerRef = shallowRef<HTMLElement | null>(null);
-const mainScrollMap = new Map<string, number>();
+const { getSavedScrollTop, saveScrollTop } = useRouteScrollMemory("layout");
 
 // 路由离开前记录滚动位置
 watch(
   () => route.fullPath,
   (_newPath, oldPath) => {
     if (oldPath && mainContainerRef.value) {
-      mainScrollMap.set(oldPath, mainContainerRef.value.scrollTop);
-      if (mainScrollMap.size > 10) {
-        mainScrollMap.delete(mainScrollMap.keys().next().value!);
-      }
+      saveScrollTop(oldPath, mainContainerRef.value.scrollTop);
     }
   },
 );
 
-/** 路由切换完成后恢复主内容区滚动位置 */
-const handleAfterEnter = (): void => {
+/** 在页面入场前恢复主内容区滚动位置 */
+const restoreMainScroll = (): void => {
   if (!mainContainerRef.value) return;
-  const saved = mainScrollMap.get(route.fullPath) ?? 0;
-  mainContainerRef.value.scrollTop = saved;
+  mainContainerRef.value.scrollTop = getSavedScrollTop(route.fullPath);
 };
 
 let disposeCoverTransitions: (() => void) | undefined;
@@ -98,7 +99,7 @@ watch(
     if (!enabled) cancelPlayerTransition();
     disposeCoverTransitions?.();
     disposeCoverTransitions = enabled
-      ? installCoverTransitions(router, () => mainContainerRef.value, handleAfterEnter)
+      ? installCoverTransitions(router, () => mainContainerRef.value, restoreMainScroll)
       : undefined;
   },
   { immediate: true },
@@ -130,7 +131,7 @@ const mainMarginClass = computed(() =>
 /** 外层播放条样式 */
 const playerBarWrapperClass = computed(() => {
   const base = "fixed bottom-0 z-50 transition-[left] duration-300 pointer-events-none";
-  const collapsed = appearance.sidebarCollapsed;
+  const collapsed = sidebarCollapsed.value;
   switch (appearance.layoutMode) {
     case "sidebar-full":
       return `${base} ${collapsed ? "left-16" : "left-60"} right-0`;
@@ -157,20 +158,20 @@ const playerBarInnerClass = computed(() => {
 <template>
   <!-- 主界面 -->
   <div
-    class="player-shell h-screen flex overflow-hidden bg-app text-on-surface transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.7,0,0.3,1)] origin-center"
+    class="player-shell h-screen flex overflow-hidden bg-app text-on-surface transition-[transform,opacity] duration-360 ease-[cubic-bezier(0.25,1,0.35,1)] origin-center"
     :style="playerTransitionActive ? { transition: 'none' } : undefined"
     :class="isPlayerExpanded && fullPlayerReady ? 'scale-95 opacity-0 pointer-events-none' : ''"
   >
     <!-- 侧边栏 -->
     <aside
       class="shrink-0 bg-surface-panel overflow-y-auto z-10 transition-[width,margin] duration-300"
-      :class="[appearance.sidebarCollapsed ? 'w-16' : 'w-60', sidebarClass]"
+      :class="[sidebarCollapsed ? 'w-16' : 'w-60', sidebarClass]"
     >
       <SideBar />
     </aside>
 
     <!-- 右侧主区域 -->
-    <div class="flex-1 flex flex-col min-w-0" :class="mainMarginClass">
+    <div class="flex-1 flex flex-col min-w-0 min-h-0" :class="mainMarginClass">
       <!-- 顶部导航 -->
       <header class="h-16 shrink-0 flex items-center px-3">
         <NavHeader />
@@ -180,14 +181,14 @@ const playerBarInnerClass = computed(() => {
       <main
         ref="mainContainerRef"
         class="flex-1 overflow-y-auto overflow-x-hidden"
-        :data-cover-transition="coverTransitionActive ? '' : undefined"
+        :class="{ '[scrollbar-gutter:stable]': route.name === 'home' || route.name === 'stats' }"
       >
         <RouterView v-slot="{ Component }">
           <Transition
             :name="routeTransitionName"
             :css="!coverTransitionActive"
             :mode="coverTransitionActive ? undefined : 'out-in'"
-            @after-enter="handleAfterEnter"
+            @enter="restoreMainScroll"
           >
             <KeepAlive :max="10" :include="cachedViews">
               <component :is="Component" :key="routeKey" />
@@ -229,58 +230,3 @@ const playerBarInnerClass = computed(() => {
   <!-- 输出信息弹窗 -->
   <AudioInfoDialog />
 </template>
-
-<style scoped>
-:deep([data-cover-shared]) {
-  view-transition-name: detail-cover;
-}
-
-main[data-cover-transition]::view-transition-group(detail-cover) {
-  animation-duration: 320ms;
-  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
-  overflow: clip;
-  border-radius: var(--cover-transition-radius);
-}
-
-main[data-cover-transition]::view-transition-old(detail-cover),
-main[data-cover-transition]::view-transition-new(detail-cover) {
-  height: 100%;
-}
-</style>
-
-<style>
-html[data-player-transition] {
-  [data-player-shared] {
-    view-transition-name: player-cover;
-  }
-
-  [data-player-cover="bar"] + div {
-    visibility: hidden;
-  }
-
-  &::view-transition-group(*) {
-    animation-duration: 320ms;
-    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
-  }
-
-  &::view-transition-image-pair(player-cover) {
-    overflow: clip;
-    animation: player-cover-radius 320ms cubic-bezier(0.2, 0, 0, 1) both;
-  }
-
-  &::view-transition-old(player-cover),
-  &::view-transition-new(player-cover) {
-    height: 100%;
-    object-fit: cover;
-  }
-}
-
-@keyframes player-cover-radius {
-  from {
-    border-radius: var(--player-cover-from-radius);
-  }
-  to {
-    border-radius: var(--player-cover-to-radius);
-  }
-}
-</style>

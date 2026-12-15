@@ -26,16 +26,40 @@ const fetchAllPages = async <Item>(
   return all;
 };
 
-/** 用户全部歌单 */
-export const fetchUserPlaylists = async (uid: number, total?: number): Promise<Playlist[]> => {
-  const body = ensureOk(
-    await neteaseApi.user_playlist({
-      uid,
-      limit: total && total > 0 ? total : 1000,
-      offset: 0,
-    }),
-  );
-  return (body?.playlist ?? []).map(toPlaylist);
+export interface NeteaseUserPlaylist extends Playlist {
+  /** 服务端的收藏状态，旧缓存可能缺少 */
+  subscribed?: boolean;
+}
+
+/**
+ * 按服务端的分页标志读取完整歌单，避免计数滞后或单页上限截断列表
+ * @param uid - 当前账号 ID
+ * @returns 自建与收藏歌单
+ */
+export const fetchUserPlaylists = async (uid: number): Promise<NeteaseUserPlaylist[]> => {
+  const playlists = new Map<string, NeteaseUserPlaylist>();
+  let offset = 0;
+  while (true) {
+    const body = ensureOk(await neteaseApi.user_playlist({ uid, limit: PAGE_SIZE, offset }));
+    if (!Array.isArray(body.playlist)) throw new Error("NCM返回的用户歌单列表无效");
+    const previousSize = playlists.size;
+    for (const raw of body.playlist) {
+      if (raw?.id == null) throw new Error("NCM返回的用户歌单缺少 ID");
+      const ownerId = raw.creator?.userId ?? raw.userId;
+      playlists.set(String(raw.id), {
+        ...toPlaylist(raw),
+        subscribed:
+          typeof raw.subscribed === "boolean"
+            ? raw.subscribed
+            : ownerId != null
+              ? String(ownerId) !== String(uid)
+              : undefined,
+      });
+    }
+    if (body.more !== true) return [...playlists.values()];
+    if (playlists.size === previousSize) throw new Error("NCM用户歌单分页未返回新数据");
+    offset += body.playlist.length;
+  }
 };
 
 /** 用户订阅计数 */
@@ -70,13 +94,15 @@ export const fetchUserArtists = (): Promise<Artist[]> =>
  * @param trackId - 歌曲 ID
  * @param like - true 为红心，false 为取消红心
  * @param uid - 当前登录账号 ID
+ * @param alg - 当前曲目的可选推荐算法
  */
 export const toggleLikeSong = async (
   trackId: string,
   like: boolean,
   uid: number,
+  alg?: string,
 ): Promise<void> => {
-  ensureOk(await neteaseApi.song_like({ id: trackId, like, uid }));
+  ensureOk(await neteaseApi.song_like({ id: trackId, like, uid, ...(alg ? { alg } : {}) }));
 };
 
 /** 用户等级 */

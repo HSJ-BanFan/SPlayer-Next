@@ -33,7 +33,7 @@ export default defineConfig({
   main: {
     publicDir: resolve(__dirname, "public"),
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           index: resolve(__dirname, "electron/main/index.ts"),
           // 插件 host worker
@@ -61,7 +61,7 @@ export default defineConfig({
   },
   preload: {
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           index: resolve(__dirname, "electron/preload/index.ts"),
         },
@@ -94,7 +94,7 @@ export default defineConfig({
     },
     publicDir: resolve(__dirname, "public"),
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         input: {
           index: resolve(__dirname, "index.html"),
           "desktop-lyric": resolve(__dirname, "windows/desktop-lyric/index.html"),
@@ -130,6 +130,8 @@ export default defineConfig({
       }),
       Components({
         dirs: ["src/components"],
+        // 生产构建复用已提交的声明，避免并行转换重复写入同一文件
+        dts: process.env.NODE_ENV !== "production",
         resolvers: [RekaResolver(), IconsResolver({ prefix: "icon", customCollections: ["sp"] })],
       }),
     ],

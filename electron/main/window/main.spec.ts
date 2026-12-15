@@ -28,11 +28,9 @@ vi.mock("@main/store", () => ({
 }));
 vi.mock("@main/utils/protocol", () => ({
   MAIN_PARTITION: "persist:main",
-  handleCacheProtocolOnPartition: vi.fn(),
 }));
 vi.mock("@main/utils/lifecycle", () => ({ isAppQuitting: () => false }));
 vi.mock("@main/utils/broadcast", () => ({ broadcast: vi.fn() }));
-vi.mock("@main/utils/config", () => ({ isWin: false }));
 
 beforeEach(() => {
   vi.resetModules();
@@ -52,8 +50,8 @@ beforeEach(() => {
       mocks.main.emit("show");
     }),
     focus: vi.fn(),
-    maximize: vi.fn(() => mocks.order.push("maximize")),
   });
+  mocks.createWindow.mockClear();
   mocks.createWindow.mockImplementation(() => mocks.main);
 });
 
@@ -95,13 +93,43 @@ describe("主窗口启动交接", () => {
     expect(mocks.order).toEqual(["main-show"]);
   });
 
-  it("显示加载层前恢复最大化状态", async () => {
+  it("启用窗口状态持久化并以旧版几何作为迁移默认值", async () => {
+    mocks.settings["windowStates.main"] = {
+      width: 1600,
+      height: 900,
+      x: 120,
+      y: 80,
+      maximized: false,
+    };
     const service = await import("./main");
-    mocks.settings["windowStates.main"] = { maximized: true };
     service.createMainWindow();
-    mocks.main.emit("ready-to-show");
-    await service.showReadyMainWindow();
-    expect(mocks.order).toEqual(["maximize", "main-show"]);
+    expect(mocks.createWindow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "main-window",
+        windowStatePersistence: true,
+        width: 1600,
+        height: 900,
+        x: 120,
+        y: 80,
+      }),
+    );
+  });
+
+  it("关闭记忆窗口状态时不启用持久化也不使用旧版几何", async () => {
+    mocks.settings["system.rememberWindowState"] = false;
+    mocks.settings["windowStates.main"] = {
+      width: 1600,
+      height: 900,
+      x: 120,
+      y: 80,
+      maximized: false,
+    };
+    const service = await import("./main");
+    service.createMainWindow();
+    const options = mocks.createWindow.mock.calls.at(-1)?.[0];
+    expect(options).not.toHaveProperty("name");
+    expect(options).not.toHaveProperty("windowStatePersistence");
+    expect(options).toEqual(expect.objectContaining({ width: 1280, height: 800 }));
   });
 
   it("重复就绪通知只交接一次，交接后允许托盘重新显示窗口", async () => {
@@ -124,4 +152,23 @@ describe("主窗口启动交接", () => {
     await expect(shown).rejects.toThrow("主窗口已关闭");
     expect(mocks.main.show).not.toHaveBeenCalled();
   });
+});
+
+it("macOS 全屏隐藏等待退出全屏事件，避免留下黑色空间", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  try {
+    const service = await import("./main");
+    mocks.main.isFullScreen = () => true;
+    mocks.main.setFullScreen = vi.fn();
+    mocks.main.hide = vi.fn();
+    service.createMainWindow();
+    service.hideMainWindow();
+    expect(mocks.main.setFullScreen).toHaveBeenCalledWith(false);
+    expect(mocks.main.hide).not.toHaveBeenCalled();
+    mocks.main.emit("leave-full-screen");
+    expect(mocks.main.hide).toHaveBeenCalledOnce();
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
 });
